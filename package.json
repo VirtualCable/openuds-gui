@@ -8,8 +8,7 @@
     "build": "ng build --configuration production --subresource-integrity --output-hashing=none --aot --delete-output-path && yarn postbuild",
     "postbuild": "python3 toUDS.py",
     "test": "ng test",
-    "lint": "ng lint",
-    "e2e": "ng e2e"
+    "lint": "ng lint"
   },
   "prettier": {
     "singleQuote": true,
@@ -47,7 +46,6 @@
     "@angular/language-service": "^22.2.5",
     "@types/cookieconsent": "^3.1.4",
     "@types/jasmine": "~5.1.15",
-    "@types/jasminewd2": "~2.0.13",
     "@types/node": "^22.20.5",
     "@typescript-eslint/eslint-plugin": "^8.72.2",
     "@typescript-eslint/parser": "^8.72.2",
@@ -60,7 +58,6 @@
     "eslint-plugin-prettier": "^5.5.7",
     "istanbul-lib-instrument": "^6.0.3",
     "jasmine-core": "^5.13.0",
-    "jasmine-spec-reporter": "^7.0.0",
     "jsonc-parser": "^3.3.1",
     "karma": "^6.4.4",
     "karma-chrome-launcher": "^3.2.0",
@@ -69,7 +66,6 @@
     "karma-jasmine-html-reporter": "^2.3.0",
     "prettier": "^3.9.10",
     "prettier-eslint": "^16.4.2",
-    "ts-node": "~10.9.2",
     "typescript": "~6.0.3"
   },
   "resolutions": {
