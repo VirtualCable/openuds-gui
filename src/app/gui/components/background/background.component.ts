@@ -19,6 +19,9 @@ interface SilkWave {
   thickness: number;
   offset: number;
   opacity: number;
+  // Cached gradient: only depends on canvas width, colors and opacity,
+  // so it is rebuilt just on resize / theme change, not on every frame
+  gradient?: CanvasGradient;
 }
 
 @Component({
@@ -41,6 +44,9 @@ interface SilkWave {
   standalone: false,
 })
 export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
+  private static readonly MAX_CANVAS_WIDTH = 1024;
+  private static readonly FRAME_INTERVAL_MS = 1000 / 24;
+
   private api = inject(UDSApiService);
 
   @ViewChild('backgroundThumbnail', { static: false }) canvasRef!: ElementRef<HTMLCanvasElement>;
@@ -49,6 +55,8 @@ export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
   private waves: SilkWave[] = [];
   private animationFrameId?: number;
   private time = 0;
+  private lastFrameAt = 0;
+  private isDark = false;
 
   get isEnabled(): boolean {
     return this.api.config.allow_animated_backgrounds === true;
@@ -72,7 +80,11 @@ export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
   @HostListener('window:resize')
   onResize(): void {
     if (!this.waves.length) return;
+    // Wave geometry is expressed in canvas buffer coordinates, so it must be
+    // recalculated whenever the buffer size changes (fixes misplaced waves)
     this.setCanvasSize();
+    this.createWaves();
+    this.rebuildGradients();
   }
 
   private initCanvas(): void {
@@ -80,17 +92,24 @@ export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
     this.ctx = canvas.getContext('2d');
     this.setCanvasSize();
     this.createWaves();
+    this.rebuildGradients();
   }
 
   private setCanvasSize(): void {
     const canvas = this.canvasRef.nativeElement;
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
+    // Cap the backing store size: this is a fullscreen canvas stretched by CSS,
+    // and soft gradient waves gain nothing from native-resolution buffers on
+    // 4K/HDR displays (huge VRAM + bandwidth cost, critical on integrated GPUs)
+    const scale = Math.min(1, BackgroundComponent.MAX_CANVAS_WIDTH / Math.max(window.innerWidth, 1));
+    canvas.width = Math.max(1, Math.round(window.innerWidth * scale));
+    canvas.height = Math.max(1, Math.round(window.innerHeight * scale));
   }
 
   private createWaves(): void {
     this.waves = [];
-    const h = window.innerHeight;
+    // Geometry uses the canvas buffer height, so it stays proportional
+    // to the CSS-stretched size
+    const h = this.canvasRef.nativeElement.height;
     const count = 4;
     for (let i = 0; i < count; i++) {
       this.waves.push({
@@ -105,28 +124,55 @@ export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  private animate(): void {
+  private rebuildGradients(): void {
     if (!this.ctx) return;
 
-    this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
-    this.time += 0.25; // Global parameter to control wave movement speed
-
     // Theme class is applied to <html> (see UDSApiService.applyTheme)
-    const isDark = document.documentElement.classList.contains('dark-theme');
-
     // Base colors for the lines
-    const mainColor = isDark ? '100, 140, 255' : '60, 100, 200';
-    const accentColor = isDark ? '160, 100, 255' : '100, 60, 180';
+    const mainColor = this.isDark ? '100, 140, 255' : '60, 100, 200';
+    const accentColor = this.isDark ? '160, 100, 255' : '100, 60, 180';
 
     this.waves.forEach((wave, index) => {
-      this.ctx!.beginPath();
-
       const gradient = this.ctx!.createLinearGradient(0, 0, this.ctx!.canvas.width, 0);
       gradient.addColorStop(0, `rgba(${mainColor}, 0)`);
       gradient.addColorStop(0.5, `rgba(${index % 2 === 0 ? mainColor : accentColor}, ${wave.opacity})`);
       gradient.addColorStop(1, `rgba(${mainColor}, 0)`);
+      wave.gradient = gradient;
+    });
+  }
 
-      this.ctx!.strokeStyle = gradient;
+  private animate(ts?: number): void {
+    if (!this.ctx) return;
+
+    // Throttle: recomposing a fullscreen canvas at display refresh rate is
+    // very expensive on high-dpi displays; silk waves are slow enough that
+    // 24 fps is visually identical
+    if (ts === undefined || ts - this.lastFrameAt >= BackgroundComponent.FRAME_INTERVAL_MS) {
+      this.lastFrameAt = ts ?? 0;
+      this.drawFrame();
+    }
+
+    this.animationFrameId = requestAnimationFrame((next) => this.animate(next));
+  }
+
+  private drawFrame(): void {
+    if (!this.ctx) return;
+
+    this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
+    // Was 0.25 per frame at ~60fps (15 units/s); drawing at 24fps,
+    // scaled to 0.625 to keep the same speed
+    this.time += 0.625;
+
+    // Theme class is applied to <html> (see UDSApiService.applyTheme)
+    const isDark = document.documentElement.classList.contains('dark-theme');
+    if (isDark !== this.isDark) {
+      this.isDark = isDark;
+      this.rebuildGradients();
+    }
+
+    this.waves.forEach((wave) => {
+      this.ctx!.beginPath();
+      this.ctx!.strokeStyle = wave.gradient!;
       this.ctx!.lineWidth = wave.thickness;
       this.ctx!.lineCap = 'round';
       this.ctx!.lineJoin = 'round';
@@ -152,8 +198,6 @@ export class BackgroundComponent implements OnInit, AfterViewInit, OnDestroy {
 
       this.ctx!.stroke();
     });
-
-    this.animationFrameId = requestAnimationFrame(() => this.animate());
   }
 
   ngOnDestroy(): void {
